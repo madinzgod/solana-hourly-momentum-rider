@@ -24,7 +24,7 @@ function regimeGate(): number {
 }
 
 const closes = new Map<string, number[]>();
-let pendingTargets: string[] | null = null;
+let pendingTargets: Array<[string, bigint]> | null = null;
 let ordersSent = 0;
 
 function record(state: any, batch: any) {
@@ -73,10 +73,10 @@ await runBars({
     // a sell's proceeds never fund a buy in the same reply.
     if (pendingTargets) {
       let cash = state.cash;
-      for (const symbol of pendingTargets) {
+      for (const [symbol, bps] of pendingTargets) {
         const held = state.positions.get(symbol);
         const heldValue = held ? state.value(symbol, held.qty) : 0n;
-        const target = (state.equity * TARGET_BPS) / 10_000n;
+        const target = (state.equity * bps) / 10_000n;
         if (heldValue >= target) continue;
         let amount = target - heldValue;
         const room = state.weightRoom(symbol);
@@ -110,14 +110,40 @@ await runBars({
       .map((s: string) => ({ s, sc: score(s) }))
       .filter((x: any) => x.sc !== null && x.sc > gate)
       .sort((a: any, b: any) => b.sc - a.sc);
-    const targets = ranked.slice(0, TOP_K).map((x: any) => x.s);
+    const targets: Array<[string, bigint]> = ranked
+      .slice(0, TOP_K)
+      .map((x: any) => [x.s, TARGET_BPS] as [string, bigint]);
+    // v4 dip sleeve: empty slots (strict gate, few pass) get a half-size
+    // position in the most oversold name that is already turning up over
+    // 6h. Idle cash cannot reach a top-10 paid line; a rebound sleeve can.
+    // Weakness: oversold names often keep falling (dev attribution mixed).
+    if (targets.length < TOP_K) {
+      const chosen = new Set(targets.map(([s]) => s));
+      const dips = [...state.symbols.keys()]
+        .filter((s: string) => !chosen.has(s))
+        .map((s: string) => {
+          const c = closes.get(s);
+          if (!c || c.length < 25) return { s, dip: -1, turn: -1 };
+          const hi = Math.max(...c.slice(-24));
+          return { s, dip: -(c[c.length - 1] / hi - 1), turn: c[c.length - 1] / c[c.length - 7] - 1 };
+        })
+        .filter((x: any) => x.dip > 0.03 && x.turn > 0.003)
+        .sort((a: any, b: any) => b.dip - a.dip);
+      for (const d of dips.slice(0, TOP_K - targets.length)) {
+        targets.push([d.s, TARGET_BPS / 2n]);
+      }
+    }
+    const targetNames = targets.map(([s]) => s);
 
     for (const [symbol, pos] of state.positions) {
       const value = state.value(symbol, pos.qty);
       if (value < 5_000_000n) continue; // leave insurance dust alone
       const pnl = pos.cost > 0n ? Number(value) / Number(pos.cost) - 1 : 0;
-      if (!targets.includes(symbol) || pnl < STOP_LOSS) {
+      if (!targetNames.includes(symbol) || pnl < STOP_LOSS) {
         orders.push({ side: 'sell', symbol, qty: pos.qty, max_slippage_bps: 250 });
+      } else if (pnl > 0.06) {
+        // Profit lock: bank half of a >6% winner, let the rest ride.
+        orders.push({ side: 'sell', symbol, qty: pos.qty / 2n, max_slippage_bps: 250 });
       }
     }
     pendingTargets = targets;
