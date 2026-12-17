@@ -12,6 +12,16 @@ const REBALANCE_EVERY = 4;
 const TARGET_BPS = 2400n; // 24% per name, just under the 25% weight cap
 const STOP_LOSS = -0.06; // disaster stop only; tight stops churned in tests
 const GATE = 0.005;
+// v3 regime switch: when SOL itself is trending up over 24h, the strict
+// gate mostly idles cash in a rising tape, so it relaxes to zero and the
+// top-4 are held fully. In a falling tape the strict gate stays. Weakness:
+// SOL can lag a memecoin-led move, and a false regime flip whipsaws fees.
+function regimeGate(): number {
+  const sol = closes.get('SOL');
+  if (!sol || sol.length < 25) return GATE;
+  const solMom24 = sol[sol.length - 1] / sol[sol.length - 25] - 1;
+  return solMom24 > 0.02 ? 0 : GATE;
+}
 
 const closes = new Map<string, number[]>();
 let pendingTargets: string[] | null = null;
@@ -82,14 +92,23 @@ await runBars({
       return orders;
     }
 
-    if (scored % REBALANCE_EVERY !== 0) {
+    // Breakout rider: a non-held name jumping >1.5% in 3h forces an early
+    // rebalance instead of waiting for the 4h grid.
+    let breakout = false;
+    for (const s of state.symbols.keys()) {
+      const c = closes.get(s);
+      if (!c || c.length < 4 || state.positions.has(s)) continue;
+      if (c[c.length - 1] / c[c.length - 4] - 1 > 0.015) breakout = true;
+    }
+    if (scored % REBALANCE_EVERY !== 0 && !breakout) {
       ordersSent += orders.length;
       return orders;
     }
 
+    const gate = regimeGate();
     const ranked = [...state.symbols.keys()]
       .map((s: string) => ({ s, sc: score(s) }))
-      .filter((x: any) => x.sc !== null && x.sc > GATE)
+      .filter((x: any) => x.sc !== null && x.sc > gate)
       .sort((a: any, b: any) => b.sc - a.sc);
     const targets = ranked.slice(0, TOP_K).map((x: any) => x.s);
 
