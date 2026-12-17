@@ -127,10 +127,12 @@ await runBars({
           const hi = Math.max(...c.slice(-24));
           return { s, dip: -(c[c.length - 1] / hi - 1), turn: c[c.length - 1] / c[c.length - 7] - 1 };
         })
-        .filter((x: any) => x.dip > 0.03 && x.turn > 0.003)
+        .filter((x: any) => x.dip > 0.025 && x.turn > 0.002)
         .sort((a: any, b: any) => b.dip - a.dip);
       for (const d of dips.slice(0, TOP_K - targets.length)) {
-        targets.push([d.s, TARGET_BPS / 2n]);
+        // v5: three-quarter size sleeve; the half-size version left the
+        // rebound contribution too small to matter against 5,509 rivals.
+        targets.push([d.s, (TARGET_BPS * 3n) / 4n]);
       }
     }
     const targetNames = targets.map(([s]) => s);
@@ -141,8 +143,8 @@ await runBars({
       const pnl = pos.cost > 0n ? Number(value) / Number(pos.cost) - 1 : 0;
       if (!targetNames.includes(symbol) || pnl < STOP_LOSS) {
         orders.push({ side: 'sell', symbol, qty: pos.qty, max_slippage_bps: 250 });
-      } else if (pnl > 0.06) {
-        // Profit lock: bank half of a >6% winner, let the rest ride.
+      } else if (pnl > 0.05) {
+        // Profit lock: bank half of a >5% winner, let the rest ride.
         orders.push({ side: 'sell', symbol, qty: pos.qty / 2n, max_slippage_bps: 250 });
       }
     }
