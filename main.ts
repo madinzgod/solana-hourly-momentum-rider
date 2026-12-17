@@ -127,11 +127,11 @@ await runBars({
           const hi = Math.max(...c.slice(-24));
           return { s, dip: -(c[c.length - 1] / hi - 1), turn: c[c.length - 1] / c[c.length - 7] - 1 };
         })
-        .filter((x: any) => x.dip > 0.035 && x.turn > 0.004)
+        .filter((x: any) => x.dip > 0.04 && x.turn > 0.005)
         .sort((a: any, b: any) => b.dip - a.dip);
       for (const d of dips.slice(0, TOP_K - targets.length)) {
-        // v6: back to half size with a stricter dip/turn filter; the v5
-        // larger, looser sleeve graded worse on dev (-33 vs -27 USDC).
+        // v7: half size, dip>4% and 6h turn>0.5%; tightening from v4 to
+        // v6 halved the dev loss, so quality over sleeve quantity.
         targets.push([d.s, TARGET_BPS / 2n]);
       }
     }
