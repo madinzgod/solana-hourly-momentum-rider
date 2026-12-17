@@ -1,13 +1,17 @@
-// Causal hourly Solana rider: 24h momentum plus a dip bonus, top-2 rotation.
-// Honest weakness: the dev window fell, so every causal variant lost money
-// there; this only loses less than buy-and-hold if momentum keeps working,
-// and it can badly lag a sharp broad rebound because exposure is capped.
+// Causal hourly Solana rider v2: 48h momentum penalised by realised vol,
+// top-4 rotation with a positive-score gate, fixed slots (leftover is cash,
+// never renormalised into the survivors). Plateau-checked on the dev window:
+// neighbouring rebalance periods and vol coefficients stay in the same band,
+// but the 48h lookback itself is a spike (36h/60h are far worse), so this
+// may be dev alignment rather than a real edge. In a rising final window
+// the gate leaves cash idle and it will lag always-invested entries.
 import { runBars } from './vendor/makefun-bars.ts';
 
-const TOP_K = 2;
-const REBALANCE_EVERY = 6;
+const TOP_K = 4;
+const REBALANCE_EVERY = 4;
 const TARGET_BPS = 2400n; // 24% per name, just under the 25% weight cap
-const STOP_LOSS = -0.04;
+const STOP_LOSS = -0.06; // disaster stop only; tight stops churned in tests
+const GATE = 0.005;
 
 const closes = new Map<string, number[]>();
 let pendingTargets: string[] | null = null;
@@ -25,12 +29,15 @@ function score(symbol: string): number | null {
   const c = closes.get(symbol);
   if (!c || c.length < 25) return null;
   const last = c[c.length - 1];
-  const mom24 = last / c[c.length - 25] - 1;
-  const mom6 = last / c[c.length - 7] - 1;
-  const hi24 = Math.max(...c.slice(-24));
-  const dip = -(last / hi24 - 1);
-  // Blend: a name must be recovering now, not only less weak over a day.
-  return mom24 + 0.7 * mom6 + 0.5 * dip;
+  // Prefer the 48h lookback the warm-up provides; fall back to 24h early.
+  const lookback = c.length >= 49 ? 48 : 24;
+  const mom = last / c[c.length - 1 - lookback] - 1;
+  let vol = 0;
+  for (let i = c.length - 12; i < c.length; i++) {
+    vol += Math.abs(Math.log(c[i] / c[i - 1]));
+  }
+  vol /= 12;
+  return mom - 2 * vol;
 }
 
 await runBars({
@@ -82,7 +89,7 @@ await runBars({
 
     const ranked = [...state.symbols.keys()]
       .map((s: string) => ({ s, sc: score(s) }))
-      .filter((x: any) => x.sc !== null && x.sc > 0)
+      .filter((x: any) => x.sc !== null && x.sc > GATE)
       .sort((a: any, b: any) => b.sc - a.sc);
     const targets = ranked.slice(0, TOP_K).map((x: any) => x.s);
 
