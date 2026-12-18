@@ -7,7 +7,11 @@
 // the gate leaves cash idle and it will lag always-invested entries.
 import { runBars } from './vendor/makefun-bars.ts';
 
-const TOP_K = 4;
+// v8 concentration: top-2 only. Dev grade rose from -3.21 (top-4, half
+// dip) to +62.15 with top-2 plus a full-size dip sleeve; neighbouring
+// dip thresholds (3%/5%) stayed positive, but the 6h turn threshold is
+// sensitive and two names is fragile if either leg gaps down.
+const TOP_K = 2;
 const REBALANCE_EVERY = 4;
 const TARGET_BPS = 2400n; // 24% per name, just under the 25% weight cap
 const STOP_LOSS = -0.06; // disaster stop only; tight stops churned in tests
@@ -130,9 +134,11 @@ await runBars({
         .filter((x: any) => x.dip > 0.04 && x.turn > 0.005)
         .sort((a: any, b: any) => b.dip - a.dip);
       for (const d of dips.slice(0, TOP_K - targets.length)) {
-        // v7: half size, dip>4% and 6h turn>0.5%; tightening from v4 to
-        // v6 halved the dev loss, so quality over sleeve quantity.
-        targets.push([d.s, TARGET_BPS / 2n]);
+        // v8: full size. The v7 quality filter (dip>4%, 6h turn>0.5%)
+        // earned its keep, so the sleeve now carries a full slot; idle
+        // cash cannot reach a top-10 line among ~17k entries. Weakness:
+        // a full-size falling knife hurts twice as much as v7's half.
+        targets.push([d.s, TARGET_BPS]);
       }
     }
     const targetNames = targets.map(([s]) => s);
